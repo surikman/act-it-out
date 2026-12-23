@@ -78,6 +78,13 @@ function create(s, first){
           first:first||0, cur:first||0, phase:"pass", offer:[], word:null, deadline:0, total:0, used:[], log:[]};
 }
 function points(w){ return G.points[w.d]; }
+// The faster the guess, the more points: the time is split into 5 equal parts worth 5/5, 4/5, 3/5, 2/5
+// and 1/5 of the word's points. A guess at the very last moment (left = 0) still gets 1/5.
+var STEPS = 5;
+function earned(w, left, total){
+  var part = total>0 ? Math.ceil(STEPS*Math.min(left,total)/total) : STEPS;
+  return Math.max(1, Math.round(points(w)*Math.max(1,part)/STEPS));
+}
 function seconds(game, w){ return game.base + G.bonusSeconds[w.d]; }
 
 // Sound to play when s seconds are left. Long turns (90 s+) get a cue at 30 s, all others only
@@ -108,7 +115,7 @@ function ranking(game){
 }
 // Closes the turn. left = milliseconds left on the clock (kept for undo).
 function finish(game, ok, left){
-  game.log.push({p:game.cur, w:game.word, ok:ok, pts: ok ? points(game.word) : 0, left:Math.max(0,left), total:game.total});
+  game.log.push({p:game.cur, w:game.word, ok:ok, pts: ok ? earned(game.word, left, game.total) : 0, left:Math.max(0,left), total:game.total});
   game.offer = []; game.word = null; game.deadline = 0;
   game.phase = scores(game)[game.cur] >= game.goal ? "win" : "result";
 }
@@ -122,6 +129,6 @@ function undo(game, now){
   game.phase = r.left>0 ? "act" : "ask";
 }
 
-globalThis.Engine = {id:id, pool:pool, draw:draw, create:create, points:points, seconds:seconds, cue:cue,
+globalThis.Engine = {id:id, pool:pool, draw:draw, create:create, points:points, earned:earned, seconds:seconds, cue:cue,
   scores:scores, ranking:ranking, finish:finish, next:next, undo:undo};
 })();

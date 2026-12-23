@@ -124,32 +124,94 @@ function askQuit(){
 }
 
 /* ---------- Sound, vibration, wake lock ---------- */
-var audio = null;
+// iPhone, mainly as a Home Screen app: "playback" makes sound work in silent mode too, and an audio context
+// that was in the background may stay silent for good, so the next tap replaces it with a new one.
+var audio = null, stale = false;
 function unlockAudio(){
   if(!settings.sound) return;
+  unlockPlayer();
   try{
+    if(navigator.audioSession) navigator.audioSession.type = "playback";
     var AC = window.AudioContext || window.webkitAudioContext;
-    if(!audio && AC) audio = new AC();
-    if(audio && audio.state!=="running") audio.resume().catch(function(){});
+    if(!AC) return;
+    if(audio && (stale || audio.state==="closed")){ var old = audio; audio = null; if(old.state!=="closed") old.close().catch(function(){}); }
+    stale = false;
+    if(!audio){
+      audio = new AC();
+      var src = audio.createBufferSource(); src.buffer = audio.createBuffer(1,1,22050); src.connect(audio.destination); src.start(0);
+    }
+    if(audio.state!=="running"){
+      var ctx = audio;
+      ctx.resume().catch(function(){});
+      setTimeout(function(){ if(audio===ctx && ctx.state!=="running") stale = true; }, 700);
+    }
   }catch(e){}
 }
+document.addEventListener("visibilitychange", function(){
+  if(document.visibilityState!=="visible"){ stale = !!audio; playerReady = false; }
+  else if(audio && audio.state!=="running") audio.resume().catch(function(){});
+});
+document.addEventListener("touchend", unlockAudio, true);
 document.addEventListener("pointerup", unlockAudio, true);   // after a reload any tap unlocks sound again
 document.addEventListener("click", unlockAudio, true);
-function tone(freq, at, len, type, vol){
-  if(!settings.sound || !audio || audio.state!=="running") return;
-  var t = audio.currentTime + at, o = audio.createOscillator(), g = audio.createGain();
-  o.type = type||"square"; o.frequency.value = freq;
-  g.gain.setValueAtTime(vol||0.15, t); g.gain.exponentialRampToValueAtTime(0.001, t+len);
-  o.connect(g); g.connect(audio.destination); o.start(t); o.stop(t+len);
+// Notes: [frequency, start in s, length in s, wave, volume]
+function playNotes(notes){
+  if(!settings.sound || !audio) return;
+  if(audio.state!=="running"){   // still waking up: play as soon as it runs, but not if that takes too long
+    var ctx = audio, asked = Date.now();
+    ctx.resume().then(function(){ if(audio===ctx && ctx.state==="running" && Date.now()-asked<600) playNotes(notes); }).catch(function(){});
+    return;
+  }
+  notes.forEach(function(n){
+    var t = audio.currentTime + n[1], o = audio.createOscillator(), g = audio.createGain();
+    o.type = n[3]||"square"; o.frequency.value = n[0];
+    g.gain.setValueAtTime(n[4]||0.15, t); g.gain.exponentialRampToValueAtTime(0.001, t+n[2]);
+    o.connect(g); g.connect(audio.destination); o.start(t); o.stop(t+n[2]);
+  });
 }
-var sound = {
-  start: function(){ tone(440,0,.12); tone(660,.13,.12); tone(880,.26,.25); },
-  tick:  function(){ tone(1175, 0, .07, "square", .18); },
-  half:  function(){ tone(587,0,.18); },                      // 30 seconds left: one soft note
-  ten:   function(){ tone(784,0,.12); tone(784,.18,.16); },   // 10 seconds left: two notes
-  end:   function(){ tone(220,0,.35,"sawtooth",.3); tone(165,.3,.35,"sawtooth",.3); tone(110,.6,.7,"sawtooth",.3); },
-  good:  function(){ tone(523,0,.12); tone(659,.1,.12); tone(784,.2,.25); },
-  win:   function(){ [523,523,523,659,784,659,784,1047].forEach(function(f,i){ tone(f, i*.14, i===7 ? .7 : .16, "square", .18); }); }
+
+// Web Audio stays silent in the iPhone Home Screen app, so there the same notes are rendered
+// to a WAV file and played by an ordinary audio element.
+function isIOS(){ return /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform==="MacIntel" && navigator.maxTouchPoints>1); }
+function isInstalled(){ return navigator.standalone===true || matchMedia("(display-mode: standalone)").matches; }
+var player = isIOS() && isInstalled() ? new Audio() : null, playerReady = false, wavs = {};
+function wav(notes){
+  var rate = 22050, len = notes.reduce(function(m,n){ return Math.max(m, n[1]+n[2]); }, 0) + 0.05, count = Math.ceil(len*rate);
+  var v = new DataView(new ArrayBuffer(44+count*2)), text = function(at, t){ for(var i=0;i<t.length;i++) v.setUint8(at+i, t.charCodeAt(i)); };
+  text(0,"RIFF"); v.setUint32(4,36+count*2,true); text(8,"WAVEfmt "); v.setUint32(16,16,true); v.setUint16(20,1,true); v.setUint16(22,1,true);
+  v.setUint32(24,rate,true); v.setUint32(28,rate*2,true); v.setUint16(32,2,true); v.setUint16(34,16,true); text(36,"data"); v.setUint32(40,count*2,true);
+  var mix = new Float32Array(count);
+  notes.forEach(function(n){
+    var vol = n[4]||0.15, from = Math.floor(n[1]*rate), size = Math.floor(n[2]*rate);
+    for(var i=0;i<size;i++){
+      var phase = (n[0]*i/rate)%1, wave = n[3]==="sawtooth" ? 2*phase-1 : phase<0.5 ? 1 : -1;
+      mix[from+i] += wave*vol*Math.pow(0.001/vol, i/size);
+    }
+  });
+  for(var i=0;i<count;i++) v.setInt16(44+i*2, Math.max(-1,Math.min(1,mix[i]))*32767, true);
+  var bytes = new Uint8Array(v.buffer), bin = "";
+  for(i=0;i<bytes.length;i++) bin += String.fromCharCode(bytes[i]);
+  return "data:audio/wav;base64," + btoa(bin);
+}
+function unlockPlayer(){   // the first play() must happen inside a tap
+  if(!player || playerReady || !player.paused) return;
+  player.src = wavs.silent = wavs.silent || wav([[440,0,.05,"square",.0011]]);
+  player.play().then(function(){ playerReady = true; }).catch(function(){});
+}
+function play(id){
+  if(!settings.sound) return;
+  if(!player){ playNotes(NOTES[id]); return; }
+  player.src = wavs[id] = wavs[id] || wav(NOTES[id]);
+  player.play().then(function(){ playerReady = true; }).catch(function(e){ if(e.name!=="AbortError"){ playerReady = false; playNotes(NOTES[id]); } });
+}
+var NOTES = {
+  start: [[440,0,.12],[660,.13,.12],[880,.26,.25]],
+  tick:  [[1175,0,.07,"square",.18]],
+  half:  [[587,0,.18]],                  // 30 seconds left: one soft note
+  ten:   [[784,0,.12],[784,.18,.16]],    // 10 seconds left: two notes
+  end:   [[220,0,.35,"sawtooth",.3],[165,.3,.35,"sawtooth",.3],[110,.6,.7,"sawtooth",.3]],
+  good:  [[523,0,.12],[659,.1,.12],[784,.2,.25]],
+  win:   [523,523,523,659,784,659,784,1047].map(function(f,i){ return [f, i*.14, i===7 ? .7 : .16, "square", .18]; })
 };
 function buzz(p){ try{ if(navigator.vibrate) navigator.vibrate(p); }catch(e){} }
 
@@ -213,7 +275,7 @@ function renderSetup(){
   paintNames(); paintCats();
   var soundBtn = h("button",{type:"button",class:"switch",role:"switch","aria-checked":String(settings.sound),"aria-label":"Sound",onclick:function(){
     settings.sound = !settings.sound; saveSettings(); this.setAttribute("aria-checked", String(settings.sound));
-    if(settings.sound){ unlockAudio(); setTimeout(function(){ sound.tick(); }, 60); }
+    if(settings.sound){ unlockAudio(); setTimeout(function(){ play("tick"); }, 60); }
   }}, h("i",{}));
   var open = game && game.phase!=="win";
   var lead = open ? E.ranking(game)[0] : null;
@@ -226,13 +288,13 @@ function renderSetup(){
     h("ol",{class:"rules"},
       h("li",{},"Take the phone and secretly pick one of 10 words."),
       h("li",{},"Act it out before time runs out. Agree first: mime only, or talking allowed."),
-      h("li",{},"If the others guess it, you get the points. Harder words are worth more and give you more time.")),
+      h("li",{},"If the others guess it, you get the points. The faster, the more: from full points down to 1/5 at the last second.")),
     installTip(),
     h("section",{class:"panel"}, stepper("Players","", "n",MIN,MAX,1,"",paintNames), names),
     h("section",{class:"panel"},
       stepper("Points to win","","goal",20,500,10,""),
       stepper("Base time","Harder words add up to "+G.bonusSeconds[5]+" s","base",15,300,15," s"),
-      h("div",{class:"row"}, h("div",{class:"lbl"},"Sound",h("small",{},"On iPhone, turn silent mode off")), soundBtn)),
+      h("div",{class:"row"}, h("div",{class:"lbl"},"Sound",h("small",{},"Turn the volume up")), h("div",{class:"mini"}, h("button",{type:"button",onclick:function(){ unlockAudio(); setTimeout(function(){ play("ten"); }, 60); }},"Test")), soundBtn)),
     h("section",{class:"panel"},
       h("div",{class:"row"}, h("div",{class:"lbl"},"Categories",info),
         h("div",{class:"mini"},
@@ -244,9 +306,7 @@ function renderSetup(){
   ].filter(Boolean), false);
 }
 function installTip(){
-  var ios = /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform==="MacIntel" && navigator.maxTouchPoints>1);
-  var installed = navigator.standalone===true || matchMedia("(display-mode: standalone)").matches;
-  if(!ios || installed || read(KEY.tip)) return null;
+  if(!isIOS() || isInstalled() || read(KEY.tip)) return null;
   var tip = h("p",{class:"tip"}, h("span",{},"In Safari, tap Share, then Add to Home Screen. The game opens like an app and works offline."),
     h("button",{type:"button","aria-label":"Close tip",onclick:function(){ write(KEY.tip,1); tip.remove(); }},"×"));
   return tip;
@@ -314,14 +374,14 @@ function renderWord(){
   var w = game.word, c = cat(w), secs = E.seconds(game,w);
   show("word", "var(--l"+w.d+")", [topbar(),
     h("div",{class:"center"}, h("p",{class:"over"}, c.icon+" "+c.name), trio(w,true),
-      h("div",{class:"facts"}, h("div",{},h("b",{},E.points(w)),h("small",{},"points")), h("div",{},h("b",{},secs),h("small",{},"seconds")),
+      h("div",{class:"facts"}, h("div",{},h("b",{},E.points(w)),h("small",{},"max points")), h("div",{},h("b",{},secs),h("small",{},"seconds")),
         h("div",{},h("b",{},G.levels[w.d]),h("small",{},"level"))),
       h("p",{class:"note"},"Think as long as you like. The clock starts when you tap Start.")),
     h("div",{class:"bottombar"},
       btn("sun big","Start",function(){
         unlockAudio();
         game.total = secs*1000; game.deadline = Date.now()+game.total;
-        go("act"); setTimeout(sound.start, 40);
+        go("act"); setTimeout(function(){ play("start"); }, 40);
       }),
       btn("clear","Back to the list",function(){ game.word = null; go("pick"); }))]);
 }
@@ -331,7 +391,7 @@ var ticker = null;
 function left(){ return Math.max(0, Math.min(game.total, game.deadline-Date.now())); }
 function renderAct(){
   if(left()<=0){ go("ask"); return; }
-  var w = game.word, num = h("div",{class:"num",role:"timer","aria-label":"Seconds left"}), bar = h("i",{});
+  var w = game.word, worth = h("h1",{class:"over"}), num = h("div",{class:"num",role:"timer","aria-label":"Seconds left"}), bar = h("i",{});
   var secret = h("div",{class:"secret"}), hold;
   function peek(on){
     document.body.classList.toggle("peeking", on); hold.classList.toggle("down", on); secret.classList.toggle("open", on);
@@ -345,19 +405,21 @@ function renderAct(){
     oncontextmenu:function(e){ e.preventDefault(); }}, "Hold to peek");
   peek(false);
   show("act", null, [topbar(),
-    h("div",{class:"center"}, h("h1",{class:"over"},"Act it out for "+E.points(w)+" points"), num, h("div",{class:"bar"},bar), secret),
+    h("div",{class:"center"}, worth, num, h("div",{class:"bar"},bar), secret),
     h("div",{class:"bottombar"}, hold, h("div",{class:"pair"},
       btn("bad","Give up",function(){ done(false); }), btn("ok","Guessed!",function(){ done(true); })))]);
   stayAwake();
-  var lastSec = null;
+  var lastSec = null, lastPts = null;
   function tick(){
     if(!game || game.phase!=="act") return;
     var ms = left(), s = Math.ceil(ms/1000);
     if(ms<=0){ timeUp(); return; }
     bar.style.transform = "scaleX("+(ms/game.total)+")";
+    var pts = E.earned(w, ms, game.total);
+    if(pts!==lastPts){ lastPts = pts; worth.textContent = "Guessed now: "+pts+(pts===1 ? " point" : " points"); }
     if(s===lastSec) return;
     var cue = lastSec!==null && Engine.cue(game.total/1000, s);
-    if(cue){ sound[cue](); buzz(30); }
+    if(cue){ play(cue); buzz(30); }
     lastSec = s; num.textContent = s;
     if(document.body.classList.toggle("hurry", s<=10)) themeColor();
   }
@@ -372,7 +434,7 @@ function done(ok){
 function timeUp(){
   var fresh = Date.now()-game.deadline < 2000;
   go("ask");
-  if(fresh){ sound.end(); buzz([200,100,400]); document.body.classList.add("flash"); setTimeout(function(){ document.body.classList.remove("flash"); }, 900); }
+  if(fresh){ play("end"); buzz([200,100,400]); document.body.classList.add("flash"); setTimeout(function(){ document.body.classList.remove("flash"); }, 900); }
 }
 document.addEventListener("visibilitychange", function(){
   if(document.visibilityState!=="visible"){ var b = app.querySelector(".hold.down"); if(b) b.dispatchEvent(new Event("pointercancel")); return; }
@@ -382,13 +444,13 @@ document.addEventListener("visibilitychange", function(){
 /* Time's up */
 function renderAsk(){
   show("ask", "var(--alarm)", [topbar(),
-    h("div",{class:"center"}, fig("shrug"), h("h1",{class:"shout"},"Time’s up!"), h("p",{class:"ask"},"Did they guess it in time?"), trio(game.word,false)),
+    h("div",{class:"center"}, fig("shrug"), h("h1",{class:"shout"},"Time’s up!"), h("p",{class:"ask"},"Did they guess it in time? (+"+E.earned(game.word,0,game.total)+")"), trio(game.word,false)),
     h("div",{class:"bottombar"}, h("div",{class:"pair"},
       btn("dark big","No",function(){ finish(false,0); }), btn("light big","Yes",function(){ finish(true,0); })))]);
 }
 function finish(ok, ms){
   E.finish(game, ok, ms); saveGame(); render();
-  if(game.phase==="win"){ sound.win(); buzz([100,60,100,60,300]); } else if(ok) sound.good();
+  if(game.phase==="win"){ play("win"); buzz([100,60,100,60,300]); } else if(ok) play("good");
 }
 function undoBtn(){
   return btn("clear", "Undo last result", function(){
