@@ -144,7 +144,9 @@ function tone(freq, at, len, type, vol){
 }
 var sound = {
   start: function(){ tone(440,0,.12); tone(660,.13,.12); tone(880,.26,.25); },
-  tick:  function(last){ tone(last ? 1175 : 880, 0, .07, "square", .18); },
+  tick:  function(){ tone(1175, 0, .07, "square", .18); },
+  half:  function(){ tone(587,0,.18); },                      // 30 seconds left: one soft note
+  ten:   function(){ tone(784,0,.12); tone(784,.18,.16); },   // 10 seconds left: two notes
   end:   function(){ tone(220,0,.35,"sawtooth",.3); tone(165,.3,.35,"sawtooth",.3); tone(110,.6,.7,"sawtooth",.3); },
   good:  function(){ tone(523,0,.12); tone(659,.1,.12); tone(784,.2,.25); },
   win:   function(){ [523,523,523,659,784,659,784,1047].forEach(function(f,i){ tone(f, i*.14, i===7 ? .7 : .16, "square", .18); }); }
@@ -354,7 +356,8 @@ function renderAct(){
     if(ms<=0){ timeUp(); return; }
     bar.style.transform = "scaleX("+(ms/game.total)+")";
     if(s===lastSec) return;
-    if(lastSec!==null && s<=10){ sound.tick(s<=3); buzz(30); }
+    var cue = lastSec!==null && Engine.cue(game.total/1000, s);
+    if(cue){ sound[cue](); buzz(30); }
     lastSec = s; num.textContent = s;
     if(document.body.classList.toggle("hurry", s<=10)) themeColor();
   }

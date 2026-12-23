@@ -80,6 +80,14 @@ function create(s, first){
 function points(w){ return G.points[w.d]; }
 function seconds(game, w){ return game.base + G.bonusSeconds[w.d]; }
 
+// Sound to play when s seconds are left. Long turns (90 s+) get a cue at 30 s, all others only
+// at 10 s, then 3, 2, 1. Nothing in between, so the clock does not distract the performer.
+function cue(total, s){
+  if(s===30 && total>=90) return "half";
+  if(s===10 && total>=20) return "ten";
+  return s>=1 && s<=3 ? "tick" : null;
+}
+
 // Scores come only from the log, so undo = remove the last entry.
 function scores(game, log){
   var s = game.names.map(function(){ return 0; });
@@ -114,6 +122,6 @@ function undo(game, now){
   game.phase = r.left>0 ? "act" : "ask";
 }
 
-globalThis.Engine = {id:id, pool:pool, draw:draw, create:create, points:points, seconds:seconds,
+globalThis.Engine = {id:id, pool:pool, draw:draw, create:create, points:points, seconds:seconds, cue:cue,
   scores:scores, ranking:ranking, finish:finish, next:next, undo:undo};
 })();
