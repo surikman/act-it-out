@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html lang="en" data-version="1">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Act It Out!</title>
+<meta name="description" content="A party game for one phone: pick a word, act it out, and race to the goal.">
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="theme-color" id="themeColor" content="#ffcf1b">
+<link rel="icon" href="icons/favicon-32.png" sizes="32x32" type="image/png">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="Act It Out!">
+<link rel="stylesheet" href="css/styles.css?v=1">
+</head>
+<body>
+<main id="app"><noscript>This game needs JavaScript.</noscript></main>
+<dialog id="sheet"></dialog>
+
+<script src="js/config.js?v=1"></script>
+<script src="js/words/animals.js?v=1"></script>
+<script src="js/words/food.js?v=1"></script>
+<script src="js/words/home.js?v=1"></script>
+<script src="js/words/jobs.js?v=1"></script>
+<script src="js/words/sports.js?v=1"></script>
+<script src="js/words/actions.js?v=1"></script>
+<script src="js/words/places.js?v=1"></script>
+<script src="js/words/transport.js?v=1"></script>
+<script src="js/words/feelings.js?v=1"></script>
+<script src="js/words/situations.js?v=1"></script>
+<script src="js/engine.js?v=1"></script>
+<script src="js/figure.js?v=1"></script>
+<script src="js/app.js?v=1"></script>
+<script>
+if("serviceWorker" in navigator){
+  window.addEventListener("load", function(){ navigator.serviceWorker.register("sw.js").catch(function(){}); });
+  // Reload once a new version is installed, but never in the middle of a game.
+  var hadController = !!navigator.serviceWorker.controller, reloaded = false;
+  navigator.serviceWorker.addEventListener("controllerchange", function(){
+    if(!hadController || reloaded || document.body.dataset.screen!=="setup") return;
+    reloaded = true; location.reload();
+  });
+}
+</script>
+</body>
+</html>
