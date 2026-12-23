@@ -2,7 +2,7 @@
 // Own files: network first (with a time limit), then cache, so online players always get the current version.
 // Requests use cache:"no-cache" so the HTTP cache (GitHub Pages: max-age=600) cannot mix old and new files.
 // VERSION is written by scripts/bump-version.sh (source: the VERSION file). Do not edit it by hand.
-var VERSION = "3";
+var VERSION = "4";
 var PREFIX = "actitout-";   // the origin is shared with other games: touch only caches with this prefix
 var CACHE = PREFIX + "v" + VERSION;
 var CORE = [

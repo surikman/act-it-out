@@ -1,6 +1,6 @@
 # Act It Out!
 
-A party game for 2-12 players and one phone. Pick a word, act it out, and collect points when the others guess it. The faster the guess, the more points: the time is split into 5 equal parts worth 5/5, 4/5, 3/5, 2/5 and 1/5 of the word's points. The first player to reach the goal wins.
+A party game for 2-12 players and one phone. Pick a word, act it out, and collect points when the others guess it. The faster the guess, the more points: the time is split into 5 equal parts worth 5/5, 4/5, 3/5, 2/5 and 1/5 of the word's points. Each "Next 10 words" takes 1/5 off the points for that turn. A word that was acted out never comes up again on that phone, unless it is brought back on the setup screen. The first player to reach the goal wins.
 
 Play: https://surikman.github.io/act-it-out/
 

@@ -59,6 +59,9 @@ h1:focus-visible{outline:none}
 .btn.light{background:#fff;color:var(--ink)}
 .btn.dark{background:var(--ink);color:#fff}
 .btn.clear{min-height:44px;font-size:16px;font-weight:600}
+.cost{margin:-2px 0 8px;font-size:15px;font-weight:600;color:color-mix(in srgb,var(--bad) 55%,var(--fg))}
+.costs{display:block;color:var(--muted);margin-top:2px}
+.btn.bring{margin-top:12px;background:var(--field)}
 
 /* Figure */
 .figure{line-height:0}

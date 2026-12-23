@@ -25,6 +25,7 @@ function pool(cats){
   });
   return out;
 }
+function fresh(cats, played){ var gone = new Set(played||[]); return pool(cats).filter(function(w){ return !gone.has(id(w)); }); }
 function shuffle(a){
   for(var i=a.length-1;i>0;i--){ var j = Math.floor(Math.random()*(i+1)), t = a[i]; a[i] = a[j]; a[j] = t; }
   return a;
@@ -55,8 +56,11 @@ function pick(cands, n, out, seenAt){
 }
 
 // Draws the next words for the game and marks them as used. seen = ids from recent games, oldest first.
-function draw(game, seen){
-  var n = G.defaults.choices, all = pool(game.cats), out = [];
+// played = ids of words somebody already acted out: they never come back, even if that means fewer than
+// 10 words. Only when nothing else is left at all, the played ones are used again.
+function draw(game, seen, played){
+  var n = G.defaults.choices, all = fresh(game.cats, played), out = [];
+  if(!all.length) all = pool(game.cats);
   var seenAt = {}; (seen||[]).forEach(function(k,i){ seenAt[k] = i; });
   var used = new Set(game.used), prev = new Set((game.offer||[]).map(id));
   var has = function(w){ return out.indexOf(w)>=0; };
@@ -81,9 +85,13 @@ function points(w){ return G.points[w.d]; }
 // The faster the guess, the more points: the time is split into 5 equal parts worth 5/5, 4/5, 3/5, 2/5
 // and 1/5 of the word's points. A guess at the very last moment (left = 0) still gets 1/5.
 var STEPS = 5;
-function earned(w, left, total){
+// Every "Next 10 words" in a turn takes another 1/5 off the word's points, down to 1/5.
+function worth(game, w){ return Math.max(1, Math.round(points(w)*(STEPS-Math.min(game.skips||0, STEPS-1))/STEPS)); }
+function skip(game){ game.skips = (game.skips||0)+1; }
+function earned(game, w, left){
+  var total = game.total;
   var part = total>0 ? Math.ceil(STEPS*Math.min(left,total)/total) : STEPS;
-  return Math.max(1, Math.round(points(w)*Math.max(1,part)/STEPS));
+  return Math.max(1, Math.round(worth(game,w)*Math.max(1,part)/STEPS));
 }
 function seconds(game, w){ return game.base + G.bonusSeconds[w.d]; }
 
@@ -115,20 +123,20 @@ function ranking(game){
 }
 // Closes the turn. left = milliseconds left on the clock (kept for undo).
 function finish(game, ok, left){
-  game.log.push({p:game.cur, w:game.word, ok:ok, pts: ok ? earned(game.word, left, game.total) : 0, left:Math.max(0,left), total:game.total});
+  game.log.push({p:game.cur, w:game.word, ok:ok, pts: ok ? earned(game, game.word, left) : 0, left:Math.max(0,left), total:game.total, skips:game.skips||0});
   game.offer = []; game.word = null; game.deadline = 0;
   game.phase = scores(game)[game.cur] >= game.goal ? "win" : "result";
 }
-function next(game){ game.cur = (game.cur+1) % game.names.length; game.phase = "pass"; }
+function next(game){ game.cur = (game.cur+1) % game.names.length; game.skips = 0; game.phase = "pass"; }
 // Back to the moment before the last result: the clock continues with the time that was left.
 function undo(game, now){
   var r = game.log.pop();
   if(!r) return;
-  game.cur = r.p; game.word = r.w; game.total = r.total; game.offer = [];
+  game.cur = r.p; game.word = r.w; game.total = r.total; game.skips = r.skips||0; game.offer = [];
   game.deadline = now + r.left;
   game.phase = r.left>0 ? "act" : "ask";
 }
 
-globalThis.Engine = {id:id, pool:pool, draw:draw, create:create, points:points, earned:earned, seconds:seconds, cue:cue,
+globalThis.Engine = {id:id, pool:pool, fresh:fresh, draw:draw, create:create, points:points, earned:earned, worth:worth, skip:skip, STEPS:STEPS, seconds:seconds, cue:cue,
   scores:scores, ranking:ranking, finish:finish, next:next, undo:undo};
 })();

@@ -2,7 +2,7 @@
 (function(){
 "use strict";
 var G = globalThis.GAME, E = globalThis.Engine;
-var KEY = {settings:"actitout-settings", game:"actitout-game", seen:"actitout-seen", tip:"actitout-install-tip"};
+var KEY = {settings:"actitout-settings", game:"actitout-game", seen:"actitout-seen", played:"actitout-played", tip:"actitout-install-tip"};
 var MIN = 2, MAX = 12, NAME_MAX = 16, SEEN_MAX = 3000;
 var COLORS = ["#c2255c","#1a5fb4","#22763a","#c2410c","#6d3bd1","#0b6f83","#a21caf","#8a5a00","#3b5bdb","#b42318","#4d7c0f","#52525b"];
 var app = document.getElementById("app");
@@ -42,6 +42,15 @@ function markSeen(words){
   var list = readSeen().filter(function(k){ return ids.indexOf(k)<0; }).concat(ids).slice(-SEEN_MAX);
   write(KEY.seen, list.join(""));
 }
+
+// Ids of words somebody already acted out on this phone. They are never offered again, in any game.
+function readPlayed(){ var s = read(KEY.played); return typeof s==="string" ? (s.match(/.{5}/g) || []) : []; }
+function markPlayed(words){
+  var list = readPlayed(), had = new Set(list);
+  words.map(E.id).forEach(function(k){ if(!had.has(k)){ had.add(k); list.push(k); } });
+  write(KEY.played, list.join(""));
+}
+if(game) markPlayed(game.log.map(function(r){ return r.w; }));   // games started before version 4
 
 /* ---------- DOM helpers ---------- */
 // Text always goes through text nodes, so names can contain anything.
@@ -246,6 +255,11 @@ function renderSetup(){
     if(game && game.phase!=="win") confirmSheet("Start a new game?", "The unfinished game will be deleted.", "Start new game", newGame);
     else newGame();
   });
+  var reset = btn("clear bring", "Bring back played words", function(){
+    confirmSheet("Bring back played words?", "All "+readPlayed().length+" played words can come up again.", "Bring them back", function(){
+      write(KEY.played, null); write(KEY.seen, null); closeSheet(); paintCats();
+    });
+  });
   function paintNames(){
     names.replaceChildren.apply(names, Array.from({length:settings.n}, function(_,i){
       return h("label",{class:"nm"}, h("span",{class:"dot",style:{"--c":color(i)},"aria-hidden":"true"}, i+1),
@@ -266,10 +280,11 @@ function renderSetup(){
         var b = chips.children[G.categories.indexOf(c)]; if(b) b.focus({preventScroll:true});
       }}, h("span",{"aria-hidden":"true"},c.icon), " "+c.name);
     }));
-    var n = E.pool(on).length;
-    info.textContent = n + " words selected";
+    var gone = readPlayed(), n = E.fresh(on, gone).length, total = E.pool(on).length;
+    info.textContent = n + " words left" + (n<total ? ", " + (total-n) + " played" : "");
+    reset.hidden = !gone.length;
     msg.textContent = !E.pool(G.categories.map(function(c){ return c.id; })).length ? "The words did not load. Connect to the internet and reload."
-                    : n ? "" : "Choose at least one category.";
+                    : n ? "" : total ? "All words here were played. Add a category or bring them back." : "Choose at least one category.";
     start.disabled = !n;
   }
   paintNames(); paintCats();
@@ -288,7 +303,8 @@ function renderSetup(){
     h("ol",{class:"rules"},
       h("li",{},"Take the phone and secretly pick one of 10 words."),
       h("li",{},"Act it out before time runs out. Agree first: mime only, or talking allowed."),
-      h("li",{},"If the others guess it, you get the points. The faster, the more: from full points down to 1/5 at the last second.")),
+      h("li",{},"If the others guess it, you get the points: all of them for a quick guess, only 1/5 at the last second."),
+      h("li",{},"No good word? Next 10 words costs 20% of the points each time.")),
     installTip(),
     h("section",{class:"panel"}, stepper("Players","", "n",MIN,MAX,1,"",paintNames), names),
     h("section",{class:"panel"},
@@ -300,7 +316,7 @@ function renderSetup(){
         h("div",{class:"mini"},
           h("button",{type:"button",onclick:function(){ settings.off = []; saveSettings(); paintCats(); }},"All"),
           h("button",{type:"button",onclick:function(){ settings.off = G.categories.map(function(c){ return c.id; }); saveSettings(); paintCats(); }},"None"))),
-      chips),
+      chips, reset),
     h("p",{class:"ver"},"Version "+(document.documentElement.dataset.version||"")),
     h("div",{class:"bottombar"}, msg, start)
   ].filter(Boolean), false);
@@ -344,7 +360,7 @@ function renderPass(){
     h("div",{class:"bottombar"},
       btn("light big", waiting ? "Show my words again" : "Show my words", function(){
         if(waiting){ render(); return; }
-        markSeen(E.draw(game, readSeen())); go("pick");
+        markSeen(E.draw(game, readSeen(), readPlayed())); go("pick");
       }),
       !waiting && game.log.length ? undoBtn() : null)]);
 }
@@ -353,14 +369,16 @@ function renderPass(){
 function renderPick(){
   var list = h("ul",{class:"words"}, game.offer.map(function(w){
     return h("li",{}, h("button",{type:"button",class:"word",onclick:function(){ game.word = w; go("word"); }},
-      h("span",{class:"pts l"+w.d}, h("b",{},E.points(w)), h("small",{},"points")),
+      h("span",{class:"pts l"+w.d}, h("b",{},E.worth(game,w)), h("small",{},"points")),
       h("span",{class:"langs"}, h("b",{lang:"en"},w.en), h("span",{lang:"sk"},w.sk), h("span",{lang:"ru"},w.ru)),
       h("span",{class:"meta"}, h("b",{},E.seconds(game,w)+" s"), h("small",{},G.levels[w.d]))));
   }));
-  show("pick", null, [topbar(), h("h1",{class:"small"},"Pick a word to act out"), list,
-    h("div",{class:"bottombar"}, btn("soft","Next "+G.defaults.choices+" words",function(){
-      markSeen(E.draw(game, readSeen())); go("pick");
-    }))]);
+  var skips = Math.min(game.skips||0, E.STEPS-1), step = 100/E.STEPS;
+  show("pick", null, [topbar(), h("h1",{class:"small"},"Pick a word to act out"),
+    skips ? h("p",{class:"cost"},"New words cost you "+skips*step+"% of the points this turn.") : null, list,
+    h("div",{class:"bottombar"}, btn("soft",["Next "+G.defaults.choices+" words", skips<E.STEPS-1 ? h("small",{class:"costs"},"−"+step+"% points") : null],function(){
+      E.skip(game); markSeen(E.draw(game, readSeen(), readPlayed())); go("pick");
+    }))].filter(Boolean));
 }
 
 /* 4. Think, then start */
@@ -374,12 +392,13 @@ function renderWord(){
   var w = game.word, c = cat(w), secs = E.seconds(game,w);
   show("word", "var(--l"+w.d+")", [topbar(),
     h("div",{class:"center"}, h("p",{class:"over"}, c.icon+" "+c.name), trio(w,true),
-      h("div",{class:"facts"}, h("div",{},h("b",{},E.points(w)),h("small",{},"max points")), h("div",{},h("b",{},secs),h("small",{},"seconds")),
+      h("div",{class:"facts"}, h("div",{},h("b",{},E.worth(game,w)),h("small",{},"max points")), h("div",{},h("b",{},secs),h("small",{},"seconds")),
         h("div",{},h("b",{},G.levels[w.d]),h("small",{},"level"))),
       h("p",{class:"note"},"Think as long as you like. The clock starts when you tap Start.")),
     h("div",{class:"bottombar"},
       btn("sun big","Start",function(){
         unlockAudio();
+        markPlayed([w]);
         game.total = secs*1000; game.deadline = Date.now()+game.total;
         go("act"); setTimeout(function(){ play("start"); }, 40);
       }),
@@ -415,7 +434,7 @@ function renderAct(){
     var ms = left(), s = Math.ceil(ms/1000);
     if(ms<=0){ timeUp(); return; }
     bar.style.transform = "scaleX("+(ms/game.total)+")";
-    var pts = E.earned(w, ms, game.total);
+    var pts = E.earned(game, w, ms);
     if(pts!==lastPts){ lastPts = pts; worth.textContent = "Guessed now: "+pts+(pts===1 ? " point" : " points"); }
     if(s===lastSec) return;
     var cue = lastSec!==null && Engine.cue(game.total/1000, s);
@@ -444,7 +463,7 @@ document.addEventListener("visibilitychange", function(){
 /* Time's up */
 function renderAsk(){
   show("ask", "var(--alarm)", [topbar(),
-    h("div",{class:"center"}, fig("shrug"), h("h1",{class:"shout"},"Time’s up!"), h("p",{class:"ask"},"Did they guess it in time? (+"+E.earned(game.word,0,game.total)+")"), trio(game.word,false)),
+    h("div",{class:"center"}, fig("shrug"), h("h1",{class:"shout"},"Time’s up!"), h("p",{class:"ask"},"Did they guess it in time? (+"+E.earned(game,game.word,0)+")"), trio(game.word,false)),
     h("div",{class:"bottombar"}, h("div",{class:"pair"},
       btn("dark big","No",function(){ finish(false,0); }), btn("light big","Yes",function(){ finish(true,0); })))]);
 }
